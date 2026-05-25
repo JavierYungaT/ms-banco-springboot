@@ -1,0 +1,121 @@
+version: '3.8'
+
+services:
+
+  # ── Base de datos ms-clientes ──────────────────────────────────────────────
+  db-clientes:
+    image: postgres:16-alpine
+    container_name: db-clientes
+    environment:
+      POSTGRES_DB: db_clientes
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5433:5432"       # 5433 en host para no chocar con PostgreSQL local
+    volumes:
+      - db_clientes_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d db_clientes"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - banco-network
+
+  # ── Base de datos ms-cuentas ───────────────────────────────────────────────
+  db-cuentas:
+    image: postgres:16-alpine
+    container_name: db-cuentas
+    environment:
+      POSTGRES_DB: db_cuentas
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5434:5432"       # 5434 en host
+    volumes:
+      - db_cuentas_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d db_cuentas"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - banco-network
+
+  # ── RabbitMQ ───────────────────────────────────────────────────────────────
+  rabbitmq:
+    image: rabbitmq:3.12-management-alpine
+    container_name: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+    ports:
+      - "5672:5672"       # Puerto AMQP (mensajería)
+      - "15672:15672"     # Puerto UI de administración
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - banco-network
+
+  # ── Microservicio ms-clientes ──────────────────────────────────────────────
+  ms-clientes:
+    build:
+      context: ./ms-clientes
+      dockerfile: Dockerfile
+    container_name: ms-clientes
+    ports:
+      - "8081:8081"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db-clientes:5432/db_clientes
+      SPRING_DATASOURCE_USERNAME: postgres
+      SPRING_DATASOURCE_PASSWORD: postgres
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: 5672
+    depends_on:
+      db-clientes:
+        condition: service_healthy   # Espera que la BD esté lista
+      rabbitmq:
+        condition: service_healthy   # Espera que RabbitMQ esté listo
+    networks:
+      - banco-network
+    restart: on-failure   # Reintenta si falla al arrancar
+
+  # ── Microservicio ms-cuentas ───────────────────────────────────────────────
+  ms-cuentas:
+    build:
+      context: ./ms-cuentas
+      dockerfile: Dockerfile
+    container_name: ms-cuentas
+    ports:
+      - "8082:8082"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db-cuentas:5432/db_cuentas
+      SPRING_DATASOURCE_USERNAME: postgres
+      SPRING_DATASOURCE_PASSWORD: postgres
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: 5672
+    depends_on:
+      db-cuentas:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - banco-network
+    restart: on-failure
+
+# ── Volúmenes persistentes ─────────────────────────────────────────────────
+volumes:
+  db_clientes_data:
+  db_cuentas_data:
+  rabbitmq_data:
+
+# ── Red interna compartida ─────────────────────────────────────────────────
+# Los contenedores se comunican por nombre (ej: "db-clientes", "rabbitmq")
+networks:
+  banco-network:
+    driver: bridge
